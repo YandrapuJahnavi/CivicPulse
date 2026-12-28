@@ -74,6 +74,93 @@ export const STATUS_META = {
   },
 };
 
+export const VALIDITY_META = {
+  PENDING: {
+    label: "Pending Validity Check",
+    bg: "bg-amber-50",
+    text: "text-amber-700",
+    border: "border-amber-200",
+  },
+  VERIFIED_GENUINE: {
+    label: "Verified Genuine",
+    bg: "bg-emerald-50",
+    text: "text-emerald-700",
+    border: "border-emerald-200",
+  },
+  INVALID: {
+    label: "Marked Invalid (0 GP)",
+    bg: "bg-rose-50",
+    text: "text-rose-700",
+    border: "border-rose-200",
+  },
+  DUPLICATE: {
+    label: "Duplicate (0 GP)",
+    bg: "bg-slate-100",
+    text: "text-slate-700",
+    border: "border-slate-300",
+  },
+};
+
+export const REDEMPTION_STATUS_META = {
+  PENDING: {
+    label: "Pending Review",
+    bg: "bg-amber-50",
+    text: "text-amber-700",
+    border: "border-amber-200",
+  },
+  APPROVED: {
+    label: "Approved",
+    bg: "bg-blue-50",
+    text: "text-blue-700",
+    border: "border-blue-200",
+  },
+  PROCESSING: {
+    label: "Processing",
+    bg: "bg-indigo-50",
+    text: "text-indigo-700",
+    border: "border-indigo-200",
+  },
+  PAID: {
+    label: "Paid",
+    bg: "bg-emerald-50",
+    text: "text-emerald-700",
+    border: "border-emerald-200",
+  },
+  REJECTED: {
+    label: "Rejected",
+    bg: "bg-rose-50",
+    text: "text-rose-700",
+    border: "border-rose-200",
+  },
+};
+
+export const LOCATION_VERIFICATION_META = {
+  VERIFIED_AT_CAPTURE: {
+    label: "Photo Location Verified",
+    bg: "bg-emerald-50",
+    text: "text-emerald-700",
+    border: "border-emerald-200",
+  },
+  LOW_ACCURACY_CAPTURE: {
+    label: "Low GPS Accuracy",
+    bg: "bg-amber-50",
+    text: "text-amber-700",
+    border: "border-amber-200",
+  },
+  MANUALLY_ADJUSTED: {
+    label: "Manually Adjusted (Unverified)",
+    bg: "bg-orange-50",
+    text: "text-orange-700",
+    border: "border-orange-200",
+  },
+  UNVERIFIED_LEGACY: {
+    label: "Legacy Location",
+    bg: "bg-slate-100",
+    text: "text-slate-600",
+    border: "border-slate-200",
+  },
+};
+
 export function formatDateTime(iso) {
   if (!iso) return "—";
   try {

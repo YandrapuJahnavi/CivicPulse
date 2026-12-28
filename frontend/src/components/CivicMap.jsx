@@ -12,7 +12,7 @@ import "leaflet/dist/leaflet.css";
 import { Link } from "react-router-dom";
 import { PRIORITY_META, STATUS_META } from "../utils/formatters";
 
-const DEFAULT_CENTER = [12.9716, 77.5946];
+const OVERVIEW_CENTER = [20.5937, 78.9629];
 
 function createPriorityIcon(level, isSelected = false) {
   const color = (PRIORITY_META[level] || PRIORITY_META.MEDIUM).dot;
@@ -36,13 +36,13 @@ function createPickerIcon() {
   });
 }
 
-function RecenterMap({ center }) {
+function RecenterMap({ center, zoom }) {
   const map = useMap();
   useEffect(() => {
-    if (center && center[0] && center[1]) {
-      map.setView(center, map.getZoom());
+    if (center && center[0] != null && center[1] != null) {
+      map.setView(center, zoom || map.getZoom());
     }
-  }, [center, map]);
+  }, [center, zoom, map]);
   return null;
 }
 
@@ -62,18 +62,39 @@ function MapClickHandler({ onSelectLocation }) {
 
 export function CivicMap({
   complaints = [],
-  center = DEFAULT_CENTER,
-  zoom = 13,
+  center = null,
+  zoom = null,
   height = "420px",
   selectable = false,
   selectedPosition = null,
   onSelectLocation = null,
   detailLinkPrefix = "/complaints",
 }) {
+  const firstComplaintPos = (() => {
+    for (const c of complaints) {
+      const lat = Number(c.latitude);
+      const lng = Number(c.longitude);
+      if (!Number.isNaN(lat) && !Number.isNaN(lng) && (lat !== 0 || lng !== 0)) {
+        return [lat, lng];
+      }
+    }
+    return null;
+  })();
+
   const activeCenter =
-    selectedPosition && selectedPosition[0] && selectedPosition[1]
+    selectedPosition && selectedPosition[0] != null && selectedPosition[1] != null
       ? selectedPosition
-      : center;
+      : center && center[0] != null && center[1] != null
+      ? center
+      : firstComplaintPos || OVERVIEW_CENTER;
+
+  const activeZoom =
+    zoom ??
+    (selectedPosition || (center && center[0] != null)
+      ? 14
+      : firstComplaintPos
+      ? 12
+      : 5);
 
   return (
     <div
@@ -82,7 +103,7 @@ export function CivicMap({
     >
       <MapContainer
         center={activeCenter}
-        zoom={zoom}
+        zoom={activeZoom}
         scrollWheelZoom
         style={{ height: "100%", width: "100%" }}
       >
@@ -90,7 +111,7 @@ export function CivicMap({
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
-        <RecenterMap center={activeCenter} />
+        <RecenterMap center={activeCenter} zoom={activeZoom} />
         {selectable && <MapClickHandler onSelectLocation={onSelectLocation} />}
 
         {selectedPosition && (

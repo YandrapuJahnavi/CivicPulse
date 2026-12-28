@@ -4,7 +4,13 @@ import { Search } from "lucide-react";
 import { AppLayout } from "../components/AppLayout";
 import { EmptyState, ErrorBanner, LoadingSpinner } from "../components/LoadingState";
 import { Pagination } from "../components/Pagination";
-import { OverdueBadge, PriorityBadge, StatusBadge } from "../components/StatusBadge";
+import {
+  LocationVerificationBadge,
+  OverdueBadge,
+  PriorityBadge,
+  StatusBadge,
+  ValidityBadge,
+} from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
 import { getApiErrorMessage } from "../services/api";
 import { complaintsApi, metaApi } from "../services/civicService";
@@ -18,6 +24,7 @@ export function AuthorityComplaintsPage() {
   const [filters, setFilters] = useState({
     search: "",
     status: "",
+    validity_status: "",
     category: "",
     effective_priority: "",
     is_overdue: "",
@@ -37,6 +44,7 @@ export function AuthorityComplaintsPage() {
       const params = { page, ordering: "-priority_score,-created_at" };
       if (filters.search.trim()) params.search = filters.search.trim();
       if (filters.status) params.status = filters.status;
+      if (filters.validity_status) params.validity_status = filters.validity_status;
       if (filters.category) params.category = filters.category;
       if (filters.effective_priority)
         params.effective_priority = filters.effective_priority;
@@ -114,6 +122,17 @@ export function AuthorityComplaintsPage() {
           <option value="REOPENED">Reopened</option>
           <option value="CLOSED">Closed</option>
         </select>
+        <select
+          value={filters.validity_status}
+          onChange={(e) => updateFilter("validity_status", e.target.value)}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+        >
+          <option value="">All Validity</option>
+          <option value="PENDING">Pending Verification</option>
+          <option value="VERIFIED_GENUINE">Verified Genuine</option>
+          <option value="INVALID">Marked Invalid</option>
+          <option value="DUPLICATE">Duplicate</option>
+        </select>
         <div className="flex items-center gap-3">
           <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
             <input
@@ -188,6 +207,8 @@ export function AuthorityComplaintsPage() {
                     <td className="px-4 py-3">
                       <div className="flex flex-col items-start gap-1">
                         <StatusBadge status={c.status} />
+                        <ValidityBadge status={c.validity_status} />
+                        <LocationVerificationBadge status={c.location_verification_status} />
                         <OverdueBadge isOverdue={c.is_overdue} />
                       </div>
                     </td>

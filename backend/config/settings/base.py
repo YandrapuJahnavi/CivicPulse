@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     "complaints",
     "analytics",
     "notifications",
+    "rewards",
 ]
 
 MIDDLEWARE = [

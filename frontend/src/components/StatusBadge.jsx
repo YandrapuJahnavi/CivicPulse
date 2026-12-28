@@ -1,5 +1,11 @@
 import React from "react";
-import { PRIORITY_META, STATUS_META } from "../utils/formatters";
+import {
+  LOCATION_VERIFICATION_META,
+  PRIORITY_META,
+  REDEMPTION_STATUS_META,
+  STATUS_META,
+  VALIDITY_META,
+} from "../utils/formatters";
 
 export function PriorityBadge({ level, score, overridden = false }) {
   const meta = PRIORITY_META[level] || PRIORITY_META.MEDIUM;
@@ -41,6 +47,40 @@ export function OverdueBadge({ isOverdue }) {
   return (
     <span className="inline-flex items-center rounded-md border border-red-300 bg-red-600 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white">
       SLA Overdue
+    </span>
+  );
+}
+
+export function ValidityBadge({ status }) {
+  const meta = VALIDITY_META[status] || VALIDITY_META.PENDING;
+  return (
+    <span
+      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium ${meta.bg} ${meta.text} ${meta.border}`}
+    >
+      {meta.label}
+    </span>
+  );
+}
+
+export function RedemptionStatusBadge({ status }) {
+  const meta = REDEMPTION_STATUS_META[status] || REDEMPTION_STATUS_META.PENDING;
+  return (
+    <span
+      className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold ${meta.bg} ${meta.text} ${meta.border}`}
+    >
+      {meta.label}
+    </span>
+  );
+}
+
+export function LocationVerificationBadge({ status }) {
+  const meta =
+    LOCATION_VERIFICATION_META[status] || LOCATION_VERIFICATION_META.UNVERIFIED_LEGACY;
+  return (
+    <span
+      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium ${meta.bg} ${meta.text} ${meta.border}`}
+    >
+      {meta.label}
     </span>
   );
 }

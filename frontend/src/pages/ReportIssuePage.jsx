@@ -1,42 +1,82 @@
-import React, { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useCallback, useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
-  Crosshair,
+  Camera,
+  CheckCircle2,
+  ExternalLink,
+  Leaf,
   Link2,
+  Lock,
+  MapPin,
+  RotateCcw,
   Sparkles,
+  Unlock,
   Upload,
 } from "lucide-react";
 import { AppLayout } from "../components/AppLayout";
+import {
+  CameraCaptureModal,
+  GPS_ACCURACY_THRESHOLD_METERS,
+} from "../components/CameraCaptureModal";
 import { CivicMap } from "../components/CivicMap";
 import { ErrorBanner } from "../components/LoadingState";
+import { Modal } from "../components/Modal";
 import { PriorityBadge, StatusBadge } from "../components/StatusBadge";
 import { getApiErrorMessage } from "../services/api";
 import { complaintsApi, metaApi } from "../services/civicService";
 
+const DRAFT_STORAGE_KEY = "civicpulse_complaint_draft";
+
 export function ReportIssuePage() {
   const navigate = useNavigate();
+  const routeLocation = useLocation();
+
   const [categories, setCategories] = useState([]);
-  const [form, setForm] = useState({
-    title: "",
-    description: "",
-    category: "",
-    latitude: "12.971600",
-    longitude: "77.594600",
-    address: "",
-    ward: "",
-    location_type: "RESIDENTIAL",
-    near_sensitive_zone: false,
-    duplicate_of: "",
+  const [form, setForm] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem(DRAFT_STORAGE_KEY);
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // ignore storage errors
+    }
+    return {
+      title: "",
+      description: "",
+      category: "",
+      suggested_address: "",
+      ward: "",
+      location_type: "RESIDENTIAL",
+      near_sensitive_zone: false,
+      duplicate_of: "",
+    };
   });
-  const [files, setFiles] = useState([]);
+
+  const [capturedEvidence, setCapturedEvidence] = useState(
+    () => routeLocation.state?.capturedEvidence || null
+  );
+  const [manualOverride, setManualOverride] = useState(null);
+  const [allowManualAdjust, setAllowManualAdjust] = useState(false);
+
+  const [extraFiles, setExtraFiles] = useState([]);
   const [aiResult, setAiResult] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
+
   const [duplicates, setDuplicates] = useState([]);
+  const [duplicatePopupOpen, setDuplicatePopupOpen] = useState(false);
   const [checkingDups, setCheckingDups] = useState(false);
+
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [geoStatus, setGeoStatus] = useState("");
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(form));
+    } catch {
+      // ignore
+    }
+  }, [form]);
 
   useEffect(() => {
     metaApi
@@ -50,24 +90,47 @@ export function ReportIssuePage() {
       .catch((err) => setError(getApiErrorMessage(err, "Failed to load issue categories.")));
   }, []);
 
-  const handleUseGPS = () => {
-    if (!navigator.geolocation) {
-      setGeoStatus("Browser GPS unavailable. Click anywhere on the map to pick coordinates.");
-      return;
+  const activeLat = manualOverride ? manualOverride.latitude : capturedEvidence?.latitude;
+  const activeLng = manualOverride ? manualOverride.longitude : capturedEvidence?.longitude;
+
+  const runDuplicateCheck = useCallback(
+    async (categoryId, lat, lng, openPopupOnMatch = true) => {
+      if (!categoryId || lat == null || lng == null) return;
+      setCheckingDups(true);
+      try {
+        const res = await complaintsApi.checkDuplicates({
+          category: Number(categoryId),
+          photo_latitude: Number(lat),
+          photo_longitude: Number(lng),
+        });
+        const matches = res.matches || [];
+        setDuplicates(matches);
+        if (matches.length > 0 && openPopupOnMatch) {
+          setDuplicatePopupOpen(true);
+        }
+      } catch {
+        // non-blocking
+      } finally {
+        setCheckingDups(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (capturedEvidence && form.category) {
+      runDuplicateCheck(form.category, activeLat, activeLng, true);
     }
-    setGeoStatus("Requesting GPS coordinates...");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude.toFixed(6);
-        const lng = pos.coords.longitude.toFixed(6);
-        setForm((prev) => ({ ...prev, latitude: lat, longitude: lng }));
-        setGeoStatus(`GPS locked: ${lat}, ${lng}`);
-      },
-      () => {
-        setGeoStatus("Location permission denied. Click on the map or enter coordinates manually.");
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
+  }, [capturedEvidence, form.category, activeLat, activeLng, runDuplicateCheck]);
+
+  const handleCaptureComplete = (evidence) => {
+    setCapturedEvidence(evidence);
+    setManualOverride(null);
+    setAllowManualAdjust(false);
+    setCameraOpen(false);
+    if (!form.ward && evidence.shortLabel) {
+      setForm((prev) => ({ ...prev, ward: evidence.shortLabel }));
+    }
   };
 
   const handleAiAnalyze = async () => {
@@ -96,45 +159,58 @@ export function ReportIssuePage() {
     }
   };
 
-  const handleCheckDuplicates = async () => {
-    if (!form.category || !form.latitude || !form.longitude) return;
-    setCheckingDups(true);
-    setError("");
-    try {
-      const res = await complaintsApi.checkDuplicates({
-        category: Number(form.category),
-        latitude: Number(form.latitude),
-        longitude: Number(form.longitude),
-      });
-      setDuplicates(res.matches || []);
-    } catch (err) {
-      setError(getApiErrorMessage(err, "Duplicate check failed."));
-    } finally {
-      setCheckingDups(false);
-    }
-  };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+
+    if (!capturedEvidence?.file || activeLat == null || activeLng == null) {
+      setError(
+        "Please capture a GPS-verified photograph at the civic issue location before submitting."
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       const fd = new FormData();
       fd.append("title", form.title.trim());
       fd.append("description", form.description.trim());
       fd.append("category", form.category);
-      fd.append("latitude", form.latitude);
-      fd.append("longitude", form.longitude);
-      fd.append("address", form.address.trim());
+      fd.append("require_gps_photo", "true");
+      fd.append("photo_latitude", String(activeLat));
+      fd.append("photo_longitude", String(activeLng));
+      fd.append("latitude", String(activeLat));
+      fd.append("longitude", String(activeLng));
+      if (capturedEvidence.accuracy != null) {
+        fd.append("gps_accuracy", String(capturedEvidence.accuracy));
+      }
+      if (capturedEvidence.capturedAt) {
+        fd.append("photo_captured_at", capturedEvidence.capturedAt);
+      }
+      if (capturedEvidence.captureSessionId) {
+        fd.append("capture_session_id", capturedEvidence.captureSessionId);
+      }
+      if (!manualOverride && capturedEvidence.address) {
+        fd.append("address", capturedEvidence.address);
+      }
+      if (form.suggested_address.trim()) {
+        fd.append("suggested_address", form.suggested_address.trim());
+      }
+      if (manualOverride) {
+        fd.append("manually_adjusted", "true");
+      }
       fd.append("ward", form.ward.trim());
       fd.append("location_type", form.location_type);
       fd.append("near_sensitive_zone", form.near_sensitive_zone ? "true" : "false");
       if (form.duplicate_of) {
         fd.append("duplicate_of", form.duplicate_of);
       }
-      files.forEach((f) => fd.append("uploaded_images", f));
+
+      fd.append("primary_image", capturedEvidence.file);
+      extraFiles.forEach((f) => fd.append("uploaded_images", f));
 
       const created = await complaintsApi.create(fd);
+      sessionStorage.removeItem(DRAFT_STORAGE_KEY);
       navigate(`/complaints/${created.id}`);
     } catch (err) {
       setError(getApiErrorMessage(err, "Failed to submit complaint."));
@@ -143,27 +219,42 @@ export function ReportIssuePage() {
     }
   };
 
-  const selectedPos =
-    form.latitude && form.longitude
-      ? [Number(form.latitude), Number(form.longitude)]
-      : null;
+  const isVerifiedPhotoLoc =
+    capturedEvidence &&
+    !manualOverride &&
+    (capturedEvidence.accuracy == null ||
+      capturedEvidence.accuracy <= GPS_ACCURACY_THRESHOLD_METERS);
 
   return (
     <AppLayout
       title="Report a Civic Issue"
-      subtitle="Submit geo-tagged infrastructure issues with explainable impact scoring and duplicate detection"
+      subtitle="Enter issue details from anywhere, then capture a GPS-verified photograph at the actual problem location"
     >
-      <div className="mb-4">
+      <div className="mb-4 space-y-3">
+        <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-900">
+          <Leaf className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+          <span>
+            <strong>Green Points &amp; Location Policy:</strong> Your complaint details are saved
+            as a draft while you travel to the site. A supporting photograph captured with live GPS
+            at the issue location is required to submit. Duplicate, invalid, or spam submissions
+            earn <strong>0 GP</strong>.
+          </span>
+        </div>
         <ErrorBanner message={error} />
       </div>
 
       <form onSubmit={handleSubmit} className="grid gap-6 lg:grid-cols-12">
-        {/* Left Form */}
+        {/* Left: Step 1 — Complaint Details (fillable from anywhere) */}
         <div className="space-y-5 lg:col-span-7">
           <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-            <h2 className="text-base font-semibold text-slate-900">
-              1. Issue Description &amp; AI Triage Assist
-            </h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900">
+                1. Issue Details (Enter From Anywhere)
+              </h2>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                Draft auto-saved
+              </span>
+            </div>
 
             <div>
               <label className="block text-xs font-semibold uppercase text-slate-600">
@@ -220,9 +311,6 @@ export function ReportIssuePage() {
                   </span>
                 </div>
                 <p className="text-slate-600">{aiResult.explanation}</p>
-                <p className="text-[11px] italic text-slate-500">
-                  {aiResult.disclaimer}
-                </p>
               </div>
             )}
 
@@ -263,6 +351,39 @@ export function ReportIssuePage() {
               </div>
             </div>
 
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-600">
+                  Suggested Landmark / Address Note (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={form.suggested_address}
+                  onChange={(e) =>
+                    setForm({ ...form, suggested_address: e.target.value })
+                  }
+                  placeholder="e.g. Opposite Metro Pillar 42"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Stored separately; does not override verified photo GPS coordinates.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-600">
+                  Municipal Ward / Zone (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={form.ward}
+                  onChange={(e) => setForm({ ...form, ward: e.target.value })}
+                  placeholder="Auto-filled from photo GPS or enter ward"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
             <label className="flex items-center gap-2 text-sm text-slate-700">
               <input
                 type="checkbox"
@@ -276,26 +397,26 @@ export function ReportIssuePage() {
             </label>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-            <h2 className="text-base font-semibold text-slate-900">
-              2. Supporting Photographic Evidence
+          <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Additional Supporting Angles (Optional)
             </h2>
-            <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center hover:border-civic-blue">
-              <Upload className="h-6 w-6 text-slate-400" />
-              <span className="mt-2 text-xs font-semibold text-slate-700">
-                Click to select JPG, PNG, or WEBP images (max 5 MB each)
+            <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-center hover:border-civic-blue">
+              <Upload className="h-5 w-5 text-slate-400" />
+              <span className="mt-1.5 text-xs font-medium text-slate-700">
+                Attach extra context photos (primary GPS-verified camera photo is required on the right)
               </span>
               <input
                 type="file"
                 multiple
                 accept=".jpg,.jpeg,.png,.webp"
-                onChange={(e) => setFiles(Array.from(e.target.files || []))}
+                onChange={(e) => setExtraFiles(Array.from(e.target.files || []))}
                 className="hidden"
               />
             </label>
-            {files.length > 0 && (
+            {extraFiles.length > 0 && (
               <ul className="space-y-1 text-xs text-slate-600">
-                {files.map((f, i) => (
+                {extraFiles.map((f, i) => (
                   <li key={i}>
                     • {f.name} ({(f.size / 1024).toFixed(0)} KB)
                   </li>
@@ -305,113 +426,171 @@ export function ReportIssuePage() {
           </div>
         </div>
 
-        {/* Right Location & Duplicates */}
+        {/* Right: Step 2 — At-Site In-App Camera & GPS Verification */}
         <div className="space-y-5 lg:col-span-5">
           <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-slate-900">
-                3. Location &amp; Duplicate Check
+                2. Capture Photo at Issue Location
               </h2>
               <button
                 type="button"
-                onClick={handleUseGPS}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                onClick={() => setCameraOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
               >
-                <Crosshair className="h-3.5 w-3.5 text-civic-blue" />
-                Use My GPS
+                <Camera className="h-4 w-4" />
+                {capturedEvidence ? "Retake Camera Photo" : "Open In-App Camera"}
               </button>
             </div>
 
-            {geoStatus && <p className="text-xs text-slate-600">{geoStatus}</p>}
-
-            <CivicMap
-              height="250px"
-              selectable
-              selectedPosition={selectedPos}
-              onSelectLocation={(lat, lng) =>
-                setForm((prev) => ({
-                  ...prev,
-                  latitude: String(lat),
-                  longitude: String(lng),
-                }))
-              }
-            />
-            <p className="text-[11px] text-slate-500">
-              Click anywhere on the map to place the pin, or enter coordinates manually below.
-            </p>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold uppercase text-slate-600">
-                  Latitude
-                </label>
-                <input
-                  type="number"
-                  step="0.000001"
-                  required
-                  value={form.latitude}
-                  onChange={(e) => setForm({ ...form, latitude: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-                />
+            {!capturedEvidence ? (
+              <div className="rounded-xl border-2 border-dashed border-emerald-200 bg-emerald-50/40 p-6 text-center space-y-3">
+                <Camera className="mx-auto h-9 w-9 text-emerald-600" />
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">
+                    GPS-Verified Photo Required
+                  </p>
+                  <p className="mt-1 text-xs text-slate-600">
+                    Travel to the actual civic issue site and open the in-app camera. GPS
+                    coordinates, accuracy, and capture timestamp are recorded automatically when you
+                    take the photo.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCameraOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-lg bg-civic-navy px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <Camera className="h-4 w-4" />
+                  Capture Civic Issue Photo
+                </button>
               </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase text-slate-600">
-                  Longitude
-                </label>
-                <input
-                  type="number"
-                  step="0.000001"
-                  required
-                  value={form.longitude}
-                  onChange={(e) => setForm({ ...form, longitude: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-                />
+            ) : (
+              <div className="space-y-4">
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
+                  <img
+                    src={capturedEvidence.previewUrl}
+                    alt="Captured complaint evidence"
+                    className="max-h-56 w-full object-contain"
+                  />
+                </div>
+
+                <div
+                  className={`rounded-xl border p-4 text-xs space-y-2 ${
+                    manualOverride
+                      ? "border-amber-300 bg-amber-50"
+                      : isVerifiedPhotoLoc
+                      ? "border-emerald-200 bg-emerald-50"
+                      : "border-amber-200 bg-amber-50"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-slate-900">
+                      {manualOverride ? (
+                        <>
+                          <AlertTriangle className="h-4 w-4 text-amber-600" />
+                          Manually Adjusted (Unverified)
+                        </>
+                      ) : isVerifiedPhotoLoc ? (
+                        <>
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                          Photo Location Verified
+                        </>
+                      ) : (
+                        <>
+                          <AlertTriangle className="h-4 w-4 text-amber-600" />
+                          Low GPS Accuracy Warning
+                        </>
+                      )}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() => setCameraOpen(true)}
+                      className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Retry Capture
+                    </button>
+                  </div>
+
+                  <div className="space-y-1 text-slate-700">
+                    <p>
+                      <strong>Detected Address:</strong>{" "}
+                      {manualOverride
+                        ? "Adjusted manually on map (unverified)"
+                        : capturedEvidence.address}
+                    </p>
+                    <p className="font-mono">
+                      <strong>Coordinates:</strong> {activeLat}, {activeLng}
+                    </p>
+                    <p>
+                      <strong>GPS Accuracy:</strong>{" "}
+                      {capturedEvidence.accuracy != null
+                        ? `±${capturedEvidence.accuracy} m`
+                        : "Unavailable"}
+                      {" · "}
+                      <strong>Captured:</strong>{" "}
+                      {new Date(capturedEvidence.capturedAt).toLocaleString()}
+                    </p>
+                  </div>
+
+                  {!isVerifiedPhotoLoc && !manualOverride && (
+                    <p className="text-[11px] font-medium text-amber-900">
+                      Location accuracy is low (±{capturedEvidence.accuracy}m &gt;{" "}
+                      {GPS_ACCURACY_THRESHOLD_METERS}m). Consider retrying capture outdoors for
+                      verified accuracy.
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="flex items-center gap-1 font-semibold text-slate-700">
+                      {allowManualAdjust ? (
+                        <Unlock className="h-3.5 w-3.5 text-amber-600" />
+                      ) : (
+                        <Lock className="h-3.5 w-3.5 text-emerald-600" />
+                      )}
+                      Issue Pin on Map
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAllowManualAdjust((v) => !v)}
+                      className="text-[11px] font-semibold text-civic-blue hover:underline"
+                    >
+                      {allowManualAdjust
+                        ? "Lock to Photo GPS"
+                        : "Adjust Pin Manually (Marks Unverified)"}
+                    </button>
+                  </div>
+
+                  <CivicMap
+                    height="220px"
+                    selectable={allowManualAdjust}
+                    selectedPosition={[Number(activeLat), Number(activeLng)]}
+                    onSelectLocation={(lat, lng) => {
+                      if (!allowManualAdjust) return;
+                      setManualOverride({ latitude: lat, longitude: lng });
+                    }}
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
-            <div>
-              <label className="block text-xs font-semibold uppercase text-slate-600">
-                Street Address / Landmark
-              </label>
-              <input
-                type="text"
-                required
-                value={form.address}
-                onChange={(e) => setForm({ ...form, address: e.target.value })}
-                placeholder="e.g. 100 Feet Road, Near Metro Gate"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase text-slate-600">
-                Municipal Ward / Zone
-              </label>
-              <input
-                type="text"
-                value={form.ward}
-                onChange={(e) => setForm({ ...form, ward: e.target.value })}
-                placeholder="e.g. Ward 12 - Indiranagar"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={handleCheckDuplicates}
-              disabled={checkingDups}
-              className="w-full rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-            >
-              {checkingDups
-                ? "Checking Haversine Radius..."
-                : "Check for Nearby Duplicate Issues"}
-            </button>
+            {checkingDups && (
+              <p className="text-xs text-slate-500">
+                Checking nearby complaints using Haversine duplicate detection...
+              </p>
+            )}
 
             {duplicates.length > 0 && (
               <div className="space-y-2 rounded-lg border border-orange-200 bg-orange-50 p-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-orange-900">
-                  <AlertTriangle className="h-4 w-4" />
-                  {duplicates.length} similar unresolved complaint(s) nearby:
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-orange-900">
+                  <span className="flex items-center gap-1.5">
+                    <AlertTriangle className="h-4 w-4" />
+                    The problem already exists ({duplicates.length} nearby match)
+                  </span>
                 </div>
                 {duplicates.map((d) => (
                   <div
@@ -425,28 +604,34 @@ export function ReportIssuePage() {
                       <PriorityBadge level={d.priority_level} />
                     </div>
                     <p className="font-medium text-slate-900">{d.title}</p>
-                    <div className="flex items-center justify-between pt-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <StatusBadge status={d.status} />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setForm((prev) => ({
-                            ...prev,
-                            duplicate_of:
-                              prev.duplicate_of === String(d.id) ? "" : String(d.id),
-                          }))
-                        }
-                        className={`inline-flex items-center gap-1 rounded px-2 py-1 font-semibold ${
-                          form.duplicate_of === String(d.id)
-                            ? "bg-civic-navy text-white"
-                            : "border border-slate-300 bg-slate-50 text-slate-700"
-                        }`}
-                      >
-                        <Link2 className="h-3 w-3" />
-                        {form.duplicate_of === String(d.id)
-                          ? "Linked to This Issue"
-                          : "Link as Duplicate"}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <Link
+                          to={`/complaints/${d.id}`}
+                          className="inline-flex items-center gap-1 font-semibold text-civic-blue hover:underline"
+                        >
+                          View / Support <ExternalLink className="h-3 w-3" />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              duplicate_of:
+                                prev.duplicate_of === String(d.id) ? "" : String(d.id),
+                            }))
+                          }
+                          className={`inline-flex items-center gap-1 rounded px-2 py-1 font-semibold ${
+                            form.duplicate_of === String(d.id)
+                              ? "bg-civic-navy text-white"
+                              : "border border-slate-300 bg-slate-50 text-slate-700"
+                          }`}
+                        >
+                          <Link2 className="h-3 w-3" />
+                          {form.duplicate_of === String(d.id) ? "Linked" : "Link Duplicate"}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -455,14 +640,81 @@ export function ReportIssuePage() {
 
             <button
               type="submit"
-              disabled={submitting}
-              className="w-full rounded-lg bg-civic-navy px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              disabled={submitting || !capturedEvidence}
+              className="w-full rounded-lg bg-civic-navy px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {submitting ? "Submitting Complaint..." : "Submit Civic Complaint"}
+              {submitting ? "Submitting Verified Complaint..." : "Confirm & Submit Complaint"}
             </button>
           </div>
         </div>
       </form>
+
+      <CameraCaptureModal
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCaptureComplete={handleCaptureComplete}
+      />
+
+      <Modal
+        open={duplicatePopupOpen}
+        title="The problem already exists."
+        onClose={() => setDuplicatePopupOpen(false)}
+      >
+        <div className="space-y-3 text-xs">
+          <p className="text-slate-600">
+            An existing unresolved complaint in the same category was found near your captured
+            photo location. You can view and verify/support the existing issue instead of creating a
+            duplicate report (duplicate reports earn 0 Green Points).
+          </p>
+          <div className="max-h-64 space-y-2 overflow-y-auto">
+            {duplicates.map((d) => (
+              <div
+                key={d.id}
+                className="rounded-lg border border-orange-200 bg-orange-50/50 p-3 space-y-1.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono font-semibold text-civic-navy">
+                    {d.reference_id} · {d.distance_meters}m away
+                  </span>
+                  <StatusBadge status={d.status} />
+                </div>
+                <p className="text-sm font-semibold text-slate-900">{d.title}</p>
+                <p className="text-slate-600 flex items-center gap-1">
+                  <MapPin className="h-3.5 w-3.5 shrink-0" />
+                  {d.address}
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Link
+                    to={`/complaints/${d.id}`}
+                    className="rounded-lg bg-civic-blue px-3 py-1.5 font-semibold text-white hover:bg-blue-700"
+                  >
+                    View &amp; Support Existing Issue
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForm((prev) => ({ ...prev, duplicate_of: String(d.id) }));
+                      setDuplicatePopupOpen(false);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Link &amp; Continue
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="flex justify-end border-t border-slate-100 pt-2">
+            <button
+              type="button"
+              onClick={() => setDuplicatePopupOpen(false)}
+              className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      </Modal>
     </AppLayout>
   );
 }

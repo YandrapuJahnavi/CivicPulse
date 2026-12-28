@@ -13,6 +13,8 @@ from complaints.services.priority_engine import recalculate_and_save_priority
 from complaints.services.sla_service import assign_sla_deadline
 from departments.models import Department, IssueCategory
 from notifications.models import Notification
+from rewards.models import RewardConfiguration, RewardTransaction, RewardWallet
+from rewards.services import verify_complaint_validity
 
 
 class Command(BaseCommand):
@@ -317,5 +319,28 @@ class Command(BaseCommand):
                 title="Resolution Ready for Confirmation: CP-2026-00003",
                 message="Electrical Grid Supervisor marked the 12th Main streetlights issue as resolved. Please confirm.",
             )
+
+        # 6. Reward Configuration & Citizen Wallets
+        RewardConfiguration.get_active()
+        for citizen in CustomUser.objects.filter(role=CustomUser.Role.CITIZEN):
+            RewardWallet.objects.get_or_create(citizen=citizen)
+
+        # Verify selected existing demo complaints if no reward transactions exist yet
+        if RewardTransaction.objects.count() == 0:
+            demo_verifications = [
+                ("CP-2026-00001", authorities.get("auth_drain")),
+                ("CP-2026-00002", authorities.get("auth_roads")),
+                ("CP-2026-00003", authorities.get("auth_light")),
+                ("CP-2026-00005", admin_user),
+            ]
+            for ref, verifier in demo_verifications:
+                comp = Complaint.objects.filter(reference_id=ref).first()
+                if comp and verifier and comp.validity_status == Complaint.ValidityStatus.PENDING:
+                    verify_complaint_validity(
+                        complaint_id=comp.id,
+                        actor=verifier,
+                        action="VERIFY_GENUINE",
+                        note="Verified genuine civic report during inspection.",
+                    )
 
         self.stdout.write(self.style.SUCCESS("CivicPulse 2.0 seed completed successfully."))

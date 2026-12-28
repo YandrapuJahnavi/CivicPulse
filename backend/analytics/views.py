@@ -10,6 +10,8 @@ from accounts.models import CustomUser
 from accounts.permissions import IsAuthorityOrAdmin, IsSuperAdmin
 from complaints.models import Complaint, EscalationRecord
 from departments.models import Department, IssueCategory
+from rewards.models import RewardConfiguration
+from rewards.services import get_or_create_citizen_wallet, get_pending_points_summary
 
 
 def _apply_analytics_filters(qs, request):
@@ -119,6 +121,26 @@ class CitizenDashboardView(APIView):
         ).count()
         community_verifications_given = request.user.verifications.count()
 
+        rewards_data = None
+        if request.user.role == CustomUser.Role.CITIZEN:
+            wallet = get_or_create_citizen_wallet(request.user)
+            config = RewardConfiguration.get_active()
+            pending = get_pending_points_summary(request.user, config)
+            rewards_data = {
+                "available_points": wallet.available_points,
+                "pending_points": pending["pending_points"],
+                "pending_complaints_count": pending["pending_complaints_count"],
+                "total_earned": wallet.total_earned,
+                "redeemed_points": wallet.redeemed_points,
+                "reserved_points": wallet.reserved_points,
+                "estimated_redeemable_value": f"{config.calculate_monetary_value(max(0, wallet.available_points)):.2f}",
+                "total_monetary_received": f"{wallet.total_monetary_received:.2f}",
+                "valid_complaints_count": wallet.valid_complaints_count,
+                "points_per_rupee": f"{config.points_per_rupee:.2f}",
+                "minimum_redemption_points": config.minimum_redemption_points,
+                "is_suspended": wallet.is_suspended,
+            }
+
         return Response(
             {
                 "summary": summary,
@@ -126,6 +148,7 @@ class CitizenDashboardView(APIView):
                 "community_verifications_given": community_verifications_given,
                 "priority_distribution": _priority_distribution(my_qs),
                 "recent_complaints": recent,
+                "rewards": rewards_data,
             }
         )
 

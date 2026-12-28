@@ -95,6 +95,24 @@ class Complaint(models.Model):
         CONFIRMED = "CONFIRMED", "Confirmed"
         DISPUTED = "DISPUTED", "Disputed"
 
+    class ValidityStatus(models.TextChoices):
+        PENDING = "PENDING", "Pending Verification"
+        VERIFIED_GENUINE = "VERIFIED_GENUINE", "Verified Genuine"
+        INVALID = "INVALID", "Invalid / Fabricated"
+        DUPLICATE = "DUPLICATE", "Duplicate Complaint"
+
+    class RewardStatus(models.TextChoices):
+        PENDING_VERIFICATION = "PENDING_VERIFICATION", "Pending Verification"
+        CREDITED = "CREDITED", "Reward Credited"
+        INELIGIBLE = "INELIGIBLE", "Ineligible (0 GP)"
+        REVERSED = "REVERSED", "Reward Reversed"
+
+    class LocationVerificationStatus(models.TextChoices):
+        VERIFIED_AT_CAPTURE = "VERIFIED_AT_CAPTURE", "Photo Location Verified"
+        LOW_ACCURACY_CAPTURE = "LOW_ACCURACY_CAPTURE", "Captured with Low GPS Accuracy"
+        MANUALLY_ADJUSTED = "MANUALLY_ADJUSTED", "Manually Adjusted (Unverified)"
+        UNVERIFIED_LEGACY = "UNVERIFIED_LEGACY", "Legacy / Unverified"
+
     class LocationType(models.TextChoices):
         RESIDENTIAL = "RESIDENTIAL", "Residential Area"
         MAIN_ROAD = "MAIN_ROAD", "Main Road / Arterial Junction"
@@ -246,6 +264,64 @@ class Complaint(models.Model):
     citizen_feedback = models.TextField(blank=True)
     authority_response = models.TextField(blank=True)
 
+    # Civic Rewards & Authority Validity Verification
+    validity_status = models.CharField(
+        max_length=30,
+        choices=ValidityStatus.choices,
+        default=ValidityStatus.PENDING,
+        db_index=True,
+    )
+    reward_status = models.CharField(
+        max_length=30,
+        choices=RewardStatus.choices,
+        default=RewardStatus.PENDING_VERIFICATION,
+        db_index=True,
+    )
+    validity_verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="validity_verified_complaints",
+    )
+    validity_verified_at = models.DateTimeField(null=True, blank=True)
+    validity_notes = models.TextField(blank=True)
+
+    # GPS-Verified Photo Capture Metadata
+    photo_latitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("-90.0")), MaxValueValidator(Decimal("90.0"))],
+    )
+    photo_longitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("-180.0")), MaxValueValidator(Decimal("180.0"))],
+    )
+    gps_accuracy = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0.0)],
+        help_text="Device-reported GPS accuracy radius in meters at photo capture time.",
+    )
+    photo_captured_at = models.DateTimeField(null=True, blank=True)
+    location_verification_status = models.CharField(
+        max_length=32,
+        choices=LocationVerificationStatus.choices,
+        default=LocationVerificationStatus.UNVERIFIED_LEGACY,
+        db_index=True,
+    )
+    suggested_address = models.CharField(
+        max_length=300,
+        blank=True,
+        help_text="Optional citizen-provided landmark or address note, separate from photo GPS address.",
+    )
+    capture_session_id = models.CharField(max_length=64, blank=True, db_index=True)
+
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -316,6 +392,26 @@ class ComplaintImage(models.Model):
         on_delete=models.SET_NULL,
     )
     caption = models.CharField(max_length=200, blank=True)
+    captured_latitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("-90.0")), MaxValueValidator(Decimal("90.0"))],
+    )
+    captured_longitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("-180.0")), MaxValueValidator(Decimal("180.0"))],
+    )
+    gps_accuracy = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0.0)],
+    )
+    captured_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -426,3 +522,25 @@ class EscalationRecord(models.Model):
 
     def __str__(self) -> str:
         return f"Escalation Stage {self.stage} - {self.complaint.reference_id}"
+
+
+class CaptureSession(models.Model):
+    """Short-lived server-issued session token associating an in-app camera capture with submission."""
+
+    session_id = models.CharField(max_length=64, unique=True, db_index=True)
+    citizen = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="capture_sessions",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    is_used = models.BooleanField(default=False, db_index=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+    server_received_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"CaptureSession({self.session_id[:12]}... user={self.citizen_id}, used={self.is_used})"

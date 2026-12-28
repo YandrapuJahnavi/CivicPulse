@@ -1,3 +1,5 @@
+from datetime import timedelta
+import uuid
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
@@ -11,8 +13,10 @@ from rest_framework.views import APIView
 from accounts.models import AdminAuditLog, CustomUser
 from accounts.permissions import IsAuthorityOrAdmin, IsCitizen, IsSuperAdmin
 from notifications.models import Notification
+from rewards.services import verify_complaint_validity
 
 from .models import (
+    CaptureSession,
     Complaint,
     ComplaintHistory,
     ComplaintImage,
@@ -26,6 +30,7 @@ from .serializers import (
     ComplaintDetailSerializer,
     ComplaintListSerializer,
     ComplaintStatusUpdateSerializer,
+    ComplaintValidityVerifySerializer,
     ComplaintVerificationSerializer,
     ComplaintVerifySerializer,
     PriorityOverrideSerializer,
@@ -35,6 +40,7 @@ from .serializers import (
 )
 from .services.ai_service import analyze_complaint_text
 from .services.geo_duplicate import find_potential_duplicates, haversine_distance_meters
+from .services.geocoding_service import reverse_geocode_coordinates, search_location_query
 from .services.priority_engine import recalculate_and_save_priority
 from .services.sla_service import assign_sla_deadline, check_and_escalate_overdue_complaints
 
@@ -73,17 +79,34 @@ class ComplaintViewSet(viewsets.ModelViewSet):
     and citizen-confirmed resolution.
     """
 
-    filterset_fields = ["status", "category", "department", "priority_level", "ward", "is_overdue"]
+    filterset_fields = [
+        "status",
+        "category",
+        "department",
+        "priority_level",
+        "ward",
+        "is_overdue",
+        "validity_status",
+        "reward_status",
+        "location_verification_status",
+    ]
     search_fields = ["reference_id", "title", "description", "address", "ward"]
     ordering_fields = ["priority_score", "created_at", "sla_deadline", "updated_at"]
     ordering = ["-priority_score", "-created_at"]
 
     def get_permissions(self):
-        if self.action in ("nearby", "analyze", "check_duplicates"):
+        if self.action in (
+            "nearby",
+            "analyze",
+            "check_duplicates",
+            "capture_session",
+            "reverse_geocode",
+            "search_location",
+        ):
             return [IsAuthenticated()] if self.action != "nearby" else [AllowAny()]
         if self.action == "create":
             return [IsAuthenticated()]
-        if self.action in ("update_status", "assign", "respond", "overdue", "run_sla_check"):
+        if self.action in ("update_status", "assign", "respond", "overdue", "run_sla_check", "verify_validity"):
             return [IsAuthorityOrAdmin()]
         if self.action == "override_priority":
             return [IsSuperAdmin()]
@@ -99,7 +122,9 @@ class ComplaintViewSet(viewsets.ModelViewSet):
                 "department",
                 "citizen",
                 "assigned_authority",
+                "validity_verified_by",
                 "duplicate_of",
+                "reward_credit_transaction",
             )
             .annotate(
                 linked_reports_count=Count("linked_duplicates", distinct=True),
@@ -173,6 +198,64 @@ class ComplaintViewSet(viewsets.ModelViewSet):
             )
         return super().destroy(request, *args, **kwargs)
 
+    def update(self, request, *args, **kwargs):
+        return Response(
+            {
+                "detail": (
+                    "Direct modification of complaint coordinates or capture metadata is prohibited. "
+                    "Use workflow action endpoints instead."
+                )
+            },
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    def partial_update(self, request, *args, **kwargs):
+        return self.update(request, *args, **kwargs)
+
+    @action(detail=False, methods=["post"], url_path="capture-session")
+    def capture_session(self, request):
+        """Issue a short-lived server capture session ID for in-app GPS photo evidence."""
+        session = CaptureSession.objects.create(
+            session_id=uuid.uuid4().hex,
+            citizen=request.user,
+            expires_at=timezone.now() + timedelta(minutes=30),
+        )
+        return Response(
+            {
+                "capture_session_id": session.session_id,
+                "expires_at": session.expires_at.isoformat(),
+                "server_time": timezone.now().isoformat(),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=False, methods=["get", "post"], url_path="reverse-geocode")
+    def reverse_geocode(self, request):
+        """Convert latitude/longitude into a readable address and city."""
+        data = request.data if request.method == "POST" else request.query_params
+        try:
+            latitude = float(data.get("latitude") or data.get("lat"))
+            longitude = float(data.get("longitude") or data.get("lng"))
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "Valid numeric latitude and longitude are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not (-90.0 <= latitude <= 90.0 and -180.0 <= longitude <= 180.0):
+            return Response(
+                {"detail": "Coordinates out of valid bounds (-90..90, -180..180)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(reverse_geocode_coordinates(latitude, longitude))
+
+    @action(detail=False, methods=["get"], url_path="search-location")
+    def search_location(self, request):
+        """Search cities or localities for manual location selection."""
+        query = (request.query_params.get("q") or "").strip()
+        if len(query) < 2:
+            return Response({"results": []})
+        return Response({"results": search_location_query(query)})
+
     @action(detail=False, methods=["post"], url_path="analyze")
     def analyze(self, request):
         """AI/rule-assisted category, severity, department, and summary recommendation."""
@@ -188,15 +271,22 @@ class ComplaintViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get", "post"], url_path="check-duplicates")
     def check_duplicates(self, request):
-        """Check Haversine potential duplicate complaints before submission."""
+        """Check Haversine potential duplicate complaints before submission using photo coordinates."""
         data = request.data if request.method == "POST" else request.query_params
         try:
             category_id = int(data.get("category"))
-            latitude = float(data.get("latitude"))
-            longitude = float(data.get("longitude"))
+            lat_raw = data.get("photo_latitude") if data.get("photo_latitude") is not None else data.get("latitude")
+            lng_raw = data.get("photo_longitude") if data.get("photo_longitude") is not None else data.get("longitude")
+            latitude = float(lat_raw)
+            longitude = float(lng_raw)
         except (TypeError, ValueError):
             return Response(
                 {"detail": "Valid category, latitude, and longitude are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not (-90.0 <= latitude <= 90.0 and -180.0 <= longitude <= 180.0):
+            return Response(
+                {"detail": "Coordinates out of valid bounds."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -697,6 +787,29 @@ class ComplaintViewSet(viewsets.ModelViewSet):
         )
         return Response(
             ComplaintDetailSerializer(complaint, context={"request": request}).data
+        )
+
+    @action(detail=True, methods=["post"], url_path="verify-validity")
+    def verify_validity(self, request, pk=None):
+        """Authority or Admin verification of complaint genuineness, triggering Green Points eligibility."""
+        serializer = ComplaintValidityVerifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        complaint, tx = verify_complaint_validity(
+            complaint_id=int(pk),
+            actor=request.user,
+            action=data["action"],
+            note=data.get("note", ""),
+            duplicate_of_id=data.get("duplicate_of_id"),
+        )
+        return Response(
+            {
+                "complaint": ComplaintDetailSerializer(complaint, context={"request": request}).data,
+                "reward_transaction_id": tx.transaction_id if tx else None,
+                "points_delta": tx.points if tx else 0,
+            },
+            status=status.HTTP_200_OK,
         )
 
 

@@ -5,21 +5,31 @@ import { AppLayout } from "../components/AppLayout";
 import { CivicMap } from "../components/CivicMap";
 import { ErrorBanner, LoadingSpinner } from "../components/LoadingState";
 import { PriorityBadge, StatusBadge } from "../components/StatusBadge";
+import { useUserLocation } from "../context/LocationContext";
 import { getApiErrorMessage } from "../services/api";
 import { complaintsApi, metaApi } from "../services/civicService";
 
 export function NearbyMapPage() {
+  const { location: detectedLoc, detectLocation } = useUserLocation();
   const [complaints, setComplaints] = useState([]);
   const [categories, setCategories] = useState([]);
   const [categoryFilter, setCategoryFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
-  const [userLocation, setUserLocation] = useState(null);
+  const [userLocation, setUserLocation] = useState(() =>
+    detectedLoc ? [detectedLoc.latitude, detectedLoc.longitude] : null
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
     metaApi.getCategories().then(setCategories).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (detectedLoc && !userLocation) {
+      setUserLocation([detectedLoc.latitude, detectedLoc.longitude]);
+    }
+  }, [detectedLoc, userLocation]);
 
   const loadNearby = useCallback(async () => {
     setLoading(true);
@@ -46,16 +56,14 @@ export function NearbyMapPage() {
     loadNearby();
   }, [loadNearby]);
 
-  const handleLocateMe = () => {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setUserLocation([pos.coords.latitude, pos.coords.longitude]);
-      },
-      () => {
-        setError("GPS permission declined; showing city-wide map.");
-      }
-    );
+  const handleLocateMe = async () => {
+    const loc = await detectLocation({ force: true });
+    if (loc) {
+      setUserLocation([loc.latitude, loc.longitude]);
+      setError("");
+    } else {
+      setError("GPS permission declined or unavailable; showing all reported civic issues.");
+    }
   };
 
   return (
@@ -124,7 +132,7 @@ export function NearbyMapPage() {
         <div className="space-y-6">
           <CivicMap
             complaints={complaints}
-            center={userLocation || [12.9716, 77.6146]}
+            center={userLocation}
             height="460px"
           />
 

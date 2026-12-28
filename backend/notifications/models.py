@@ -13,6 +13,8 @@ class Notification(models.Model):
         RESOLUTION_PENDING = "RESOLUTION_PENDING", "Resolution Pending Confirmation"
         RESOLUTION_DISPUTED = "RESOLUTION_DISPUTED", "Resolution Disputed"
         COMMUNITY_VERIFICATION = "COMMUNITY_VERIFICATION", "Community Verification"
+        REWARD_CREDITED = "REWARD_CREDITED", "Green Points Earned"
+        REWARD_UPDATE = "REWARD_UPDATE", "Reward Update"
         SYSTEM = "SYSTEM", "System Notice"
 
     recipient = models.ForeignKey(

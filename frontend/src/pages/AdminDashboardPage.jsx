@@ -110,6 +110,17 @@ export function AdminDashboardPage() {
               <p className="text-sm font-semibold text-civic-navy">Override &amp; Disputed Issues →</p>
               <p className="mt-1 text-xs text-slate-500">Review priority overrides and reopened disputes</p>
             </Link>
+            <Link
+              to="/admin/rewards"
+              className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 shadow-sm hover:border-emerald-500 sm:col-span-2 lg:col-span-4"
+            >
+              <p className="text-sm font-semibold text-emerald-900">
+                Reward Management — Green Points &amp; Monetary Redemptions →
+              </p>
+              <p className="mt-1 text-xs text-emerald-800/80">
+                Configure Green Points rates, review redemption requests, monitor fraud flags, and audit transactions
+              </p>
+            </Link>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white shadow-sm">

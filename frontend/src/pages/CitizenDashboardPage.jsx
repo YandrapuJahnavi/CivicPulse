@@ -1,26 +1,36 @@
 import React, { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   ClipboardList,
   Clock,
   FilePlus2,
+  History,
+  IndianRupee,
+  Leaf,
   MapPin,
   ShieldCheck,
+  Wallet,
 } from "lucide-react";
 import { AppLayout } from "../components/AppLayout";
+import { CameraCaptureModal } from "../components/CameraCaptureModal";
 import { ErrorBanner, LoadingSpinner } from "../components/LoadingState";
 import { StatCard } from "../components/StatCard";
 import { PriorityBadge, StatusBadge } from "../components/StatusBadge";
+import { useUserLocation } from "../context/LocationContext";
 import { getApiErrorMessage } from "../services/api";
 import { analyticsApi } from "../services/civicService";
 import { formatDateTime } from "../utils/formatters";
 
 export function CitizenDashboardPage() {
+  const navigate = useNavigate();
+  const { location: userLocation } = useUserLocation();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [cameraOpen, setCameraOpen] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -40,19 +50,32 @@ export function CitizenDashboardPage() {
   }, []);
 
   const summary = data?.summary || {};
+  const rewards = data?.rewards || {};
 
   return (
     <AppLayout
       title="Citizen Accountability Dashboard"
-      subtitle="Track your submitted civic issues, resolution confirmations, and community impact"
+      subtitle={
+        userLocation?.shortLabel
+          ? `Active location: ${userLocation.shortLabel} · Track your submitted civic issues, resolution confirmations, and Green Points`
+          : "Track your submitted civic issues, resolution confirmations, and community impact"
+      }
     >
       <div className="mb-6 flex flex-wrap gap-3">
+        <button
+          type="button"
+          onClick={() => setCameraOpen(true)}
+          className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700"
+        >
+          <Camera className="h-4 w-4" />
+          Capture Civic Issue
+        </button>
         <Link
           to="/citizen/report"
           className="inline-flex items-center gap-2 rounded-lg bg-civic-navy px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
         >
           <FilePlus2 className="h-4 w-4" />
-          Report New Issue
+          Report a Complaint
         </Link>
         <Link
           to="/map"
@@ -98,6 +121,80 @@ export function CitizenDashboardPage() {
               icon={AlertTriangle}
               tone="blue"
             />
+          </div>
+
+          {/* Green Points Civic Rewards Summary */}
+          <div className="mt-6 rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50/80 via-white to-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                  <Leaf className="h-3.5 w-3.5" />
+                  Green Points Rewards
+                </div>
+                <p className="text-xs text-slate-600">
+                  Your contribution makes your neighbourhood better. Keep reporting genuine civic
+                  issues and earn Green Points!
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  to="/citizen/rewards?tab=wallet"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  <Wallet className="h-3.5 w-3.5" />
+                  View Wallet
+                </Link>
+                <Link
+                  to="/citizen/rewards?tab=history"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
+                >
+                  <History className="h-3.5 w-3.5" />
+                  Reward History
+                </Link>
+                <Link
+                  to="/citizen/rewards?tab=redeem"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <IndianRupee className="h-3.5 w-3.5" />
+                  Redeem Points
+                </Link>
+              </div>
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-lg border border-emerald-100 bg-white p-3">
+                <p className="text-[11px] font-semibold uppercase text-slate-500">
+                  Green Points Balance
+                </p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-emerald-700">
+                  {(rewards.available_points ?? 0).toLocaleString()} GP
+                </p>
+              </div>
+              <div className="rounded-lg border border-emerald-100 bg-white p-3">
+                <p className="text-[11px] font-semibold uppercase text-slate-500">
+                  Pending Points
+                </p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-amber-600">
+                  {(rewards.pending_points ?? 0).toLocaleString()} GP
+                </p>
+              </div>
+              <div className="rounded-lg border border-emerald-100 bg-white p-3">
+                <p className="text-[11px] font-semibold uppercase text-slate-500">
+                  Estimated Redeemable
+                </p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-slate-900">
+                  ₹{rewards.estimated_redeemable_value ?? "0.00"}
+                </p>
+              </div>
+              <div className="rounded-lg border border-emerald-100 bg-white p-3">
+                <p className="text-[11px] font-semibold uppercase text-slate-500">
+                  Rewarded Reports
+                </p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-civic-navy">
+                  {rewards.valid_complaints_count ?? 0}
+                </p>
+              </div>
+            </div>
           </div>
 
           <div className="mt-8 rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -176,6 +273,15 @@ export function CitizenDashboardPage() {
           </div>
         </>
       )}
+
+      <CameraCaptureModal
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCaptureComplete={(evidence) => {
+          setCameraOpen(false);
+          navigate("/citizen/report", { state: { capturedEvidence: evidence } });
+        }}
+      />
     </AppLayout>
   );
 }

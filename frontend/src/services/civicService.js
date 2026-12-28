@@ -62,6 +62,14 @@ export const complaintsApi = {
   respond: (id, payload) => api.post(`/complaints/${id}/respond/`, payload).then((r) => r.data),
   overridePriority: (id, payload) =>
     api.post(`/complaints/${id}/override-priority/`, payload).then((r) => r.data),
+  verifyValidity: (id, payload) =>
+    api.post(`/complaints/${id}/verify-validity/`, payload).then((r) => r.data),
+  createCaptureSession: () =>
+    api.post("/complaints/capture-session/").then((r) => r.data),
+  reverseGeocode: (latitude, longitude) =>
+    api.post("/complaints/reverse-geocode/", { latitude, longitude }).then((r) => r.data),
+  searchLocation: (q) =>
+    api.get("/complaints/search-location/", { params: { q } }).then((r) => r.data),
 };
 
 export const analyticsApi = {
@@ -86,4 +94,34 @@ export const adminUsersApi = {
   update: (id, payload) => api.patch(`/admin/users/${id}/`, payload).then((r) => r.data),
   delete: (id) => api.delete(`/admin/users/${id}/`).then((r) => r.data),
   auditLogs: (params) => api.get("/admin/audit-logs/", { params }).then((r) => r.data),
+};
+
+export const rewardsApi = {
+  getWallet: () => api.get("/rewards/wallet/").then((r) => r.data),
+  getHistory: (params) => api.get("/rewards/history/", { params }).then((r) => r.data),
+  getConfig: () => api.get("/rewards/configuration/").then((r) => r.data),
+  redeem: (payload) => api.post("/rewards/redeem/", payload).then((r) => r.data),
+  getRedemptions: (params) => api.get("/rewards/redemptions/", { params }).then((r) => r.data),
+};
+
+export const adminRewardsApi = {
+  overview: (params) => api.get("/admin/rewards/", { params }).then((r) => r.data),
+  getConfig: () => api.get("/admin/rewards/configuration/").then((r) => r.data),
+  updateConfig: (payload) => api.patch("/admin/rewards/configuration/", payload).then((r) => r.data),
+  transactions: (params) => api.get("/admin/rewards/transactions/", { params }).then((r) => r.data),
+  redemptions: (params) => api.get("/admin/rewards/redemptions/", { params }).then((r) => r.data),
+  approveRedemption: (id, payload = {}) =>
+    api.post(`/admin/rewards/redemptions/${id}/approve/`, payload).then((r) => r.data),
+  markProcessing: (id, payload = {}) =>
+    api.post(`/admin/rewards/redemptions/${id}/mark-processing/`, payload).then((r) => r.data),
+  rejectRedemption: (id, payload) =>
+    api.post(`/admin/rewards/redemptions/${id}/reject/`, payload).then((r) => r.data),
+  markPaid: (id, payload = {}) =>
+    api.post(`/admin/rewards/redemptions/${id}/mark-paid/`, payload).then((r) => r.data),
+  suspendWallet: (id, payload) =>
+    api.post(`/admin/rewards/wallets/${id}/suspend/`, payload).then((r) => r.data),
+  reverseComplaintReward: (id, payload) =>
+    api.post(`/admin/rewards/complaints/${id}/reverse/`, payload).then((r) => r.data),
+  auditLogs: (params) => api.get("/admin/rewards/audit-logs/", { params }).then((r) => r.data),
+  suspicious: () => api.get("/admin/rewards/suspicious/").then((r) => r.data),
 };

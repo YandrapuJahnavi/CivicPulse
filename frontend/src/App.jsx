@@ -1,6 +1,7 @@
 import React from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
+import { LocationProvider } from "./context/LocationContext";
 import { ProtectedRoute } from "./routes/ProtectedRoute";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -20,11 +21,14 @@ import { AdminDepartmentsPage } from "./pages/AdminDepartmentsPage";
 import { AdminCategoriesPage } from "./pages/AdminCategoriesPage";
 import { AdminSLAPage } from "./pages/AdminSLAPage";
 import { AdminAnalyticsPage } from "./pages/AdminAnalyticsPage";
+import { AdminRewardsPage } from "./pages/AdminRewardsPage";
+import { CitizenRewardsPage } from "./pages/CitizenRewardsPage";
 
 export default function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
+      <LocationProvider>
+        <BrowserRouter>
         <Routes>
           {/* Public */}
           <Route path="/" element={<LandingPage />} />
@@ -87,6 +91,14 @@ export default function App() {
             element={
               <ProtectedRoute allowedRoles={["CITIZEN"]}>
                 <MyComplaintsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/citizen/rewards"
+            element={
+              <ProtectedRoute allowedRoles={["CITIZEN"]}>
+                <CitizenRewardsPage />
               </ProtectedRoute>
             }
           />
@@ -166,10 +178,19 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/admin/rewards"
+            element={
+              <ProtectedRoute allowedRoles={["ADMIN"]}>
+                <AdminRewardsPage />
+              </ProtectedRoute>
+            }
+          />
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </BrowserRouter>
+        </BrowserRouter>
+      </LocationProvider>
     </AuthProvider>
   );
 }

@@ -1,5 +1,6 @@
 from django.contrib import admin
 from .models import (
+    CaptureSession,
     Complaint,
     ComplaintHistory,
     ComplaintImage,
@@ -41,3 +42,4 @@ admin.site.register(ComplaintImage)
 admin.site.register(ComplaintVerification)
 admin.site.register(ComplaintHistory)
 admin.site.register(EscalationRecord)
+admin.site.register(CaptureSession)

@@ -4,17 +4,27 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  ExternalLink,
+  Leaf,
   MapPin,
   MessageSquare,
+  Navigation,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Users,
 } from "lucide-react";
 import { AppLayout } from "../components/AppLayout";
 import { CivicMap } from "../components/CivicMap";
 import { ErrorBanner, LoadingSpinner } from "../components/LoadingState";
 import { PriorityBreakdownCard } from "../components/PriorityBreakdownCard";
-import { OverdueBadge, PriorityBadge, StatusBadge } from "../components/StatusBadge";
+import {
+  LocationVerificationBadge,
+  OverdueBadge,
+  PriorityBadge,
+  StatusBadge,
+  ValidityBadge,
+} from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
 import { getApiErrorMessage } from "../services/api";
 import { complaintsApi, metaApi } from "../services/civicService";
@@ -50,6 +60,9 @@ export function ComplaintDetailPage() {
 
   const [overrideLevel, setOverrideLevel] = useState("CRITICAL");
   const [overrideReason, setOverrideReason] = useState("");
+
+  const [validityNote, setValidityNote] = useState("");
+  const [duplicateParentId, setDuplicateParentId] = useState("");
 
   const [busy, setBusy] = useState(false);
 
@@ -165,6 +178,22 @@ export function ComplaintDetailPage() {
     );
   };
 
+  const handleValidityAction = (actionType) => {
+    const payload = {
+      action: actionType,
+      note: validityNote,
+    };
+    if (actionType === "MARK_DUPLICATE" && duplicateParentId.trim()) {
+      payload.duplicate_of_id = Number(duplicateParentId.trim());
+    }
+    const labelMap = {
+      VERIFY_GENUINE: "Complaint verified as genuine and Green Points processed.",
+      MARK_INVALID: "Complaint marked invalid (0 GP).",
+      MARK_DUPLICATE: "Complaint marked as duplicate (0 GP).",
+    };
+    runAction(() => complaintsApi.verifyValidity(id, payload), labelMap[actionType]);
+  };
+
   const isOwner = user?.id === complaint?.citizen;
   const isCitizen = user?.role === "CITIZEN";
   const isAuthorityOrAdmin = user?.role === "AUTHORITY" || user?.role === "ADMIN";
@@ -208,10 +237,34 @@ export function ComplaintDetailPage() {
                   score={complaint.priority_score}
                   overridden={complaint.is_priority_overridden}
                 />
+                <ValidityBadge status={complaint.validity_status} />
+                <LocationVerificationBadge status={complaint.location_verification_status} />
                 <OverdueBadge isOverdue={complaint.is_overdue} />
                 {complaint.duplicate_of && (
                   <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
                     Linked duplicate of {complaint.duplicate_of_reference}
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3.5 py-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-medium text-emerald-900">
+                  <Leaf className="h-4 w-4 text-emerald-600" />
+                  Green Points Eligibility:{" "}
+                  <strong>
+                    {complaint.reward_status === "CREDITED"
+                      ? `Credited +${complaint.reward_points_awarded} GP (${complaint.reward_transaction_id})`
+                      : complaint.reward_status === "PENDING_VERIFICATION"
+                      ? "Awaiting Authority Validity Verification"
+                      : complaint.reward_status === "REVERSED"
+                      ? "Reward Reversed"
+                      : "Ineligible (0 GP)"}
+                  </strong>
+                </span>
+                {complaint.validity_verified_by_name && (
+                  <span className="text-[11px] text-slate-600">
+                    Verified by {complaint.validity_verified_by_name} on{" "}
+                    {formatDateTime(complaint.validity_verified_at)}
                   </span>
                 )}
               </div>
@@ -225,6 +278,12 @@ export function ComplaintDetailPage() {
                   <span className="font-semibold text-slate-500">Location:</span>{" "}
                   <span className="text-slate-900">{complaint.address}</span>
                 </div>
+                {complaint.suggested_address && (
+                  <div>
+                    <span className="font-semibold text-slate-500">Suggested Landmark:</span>{" "}
+                    <span className="text-slate-900">{complaint.suggested_address}</span>
+                  </div>
+                )}
                 <div>
                   <span className="font-semibold text-slate-500">Ward:</span>{" "}
                   <span className="text-slate-900">{complaint.ward || "—"}</span>
@@ -493,17 +552,61 @@ export function ComplaintDetailPage() {
           <div className="space-y-6 lg:col-span-4">
             <PriorityBreakdownCard complaint={complaint} />
 
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-                <MapPin className="h-4 w-4 text-civic-blue" />
-                Issue Coordinates
-              </h3>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+                  <MapPin className="h-4 w-4 text-civic-blue" />
+                  Issue Location Map
+                </h3>
+                <LocationVerificationBadge status={complaint.location_verification_status} />
+              </div>
               <CivicMap
                 complaints={[complaint]}
                 center={[Number(complaint.latitude), Number(complaint.longitude)]}
                 zoom={15}
                 height="220px"
               />
+              {(isAuthorityOrAdmin || isOwner) && (
+                <div className="space-y-2 rounded-lg border border-slate-100 bg-slate-50 p-3 text-xs text-slate-700">
+                  {complaint.photo_latitude && complaint.photo_longitude && (
+                    <p className="font-mono">
+                      <strong>Capture GPS:</strong> {complaint.photo_latitude},{" "}
+                      {complaint.photo_longitude}
+                    </p>
+                  )}
+                  {complaint.gps_accuracy != null && (
+                    <p>
+                      <strong>GPS Accuracy:</strong> ±{Math.round(complaint.gps_accuracy)} m
+                    </p>
+                  )}
+                  {complaint.photo_captured_at && (
+                    <p>
+                      <strong>Photo Captured:</strong>{" "}
+                      {formatDateTime(complaint.photo_captured_at)}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <a
+                      href={`https://www.google.com/maps/dir/?api=1&destination=${complaint.latitude},${complaint.longitude}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-civic-navy px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
+                    >
+                      <Navigation className="h-3 w-3" />
+                      Get Directions
+                    </a>
+                    <a
+                      href={`https://www.openstreetmap.org/?mlat=${complaint.latitude}&mlon=${complaint.longitude}#map=18/${complaint.latitude}/${complaint.longitude}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      Open Map
+                    </a>
+                  </div>
+                </div>
+              )}
             </div>
 
             {complaint.escalations?.length > 0 && (
@@ -529,6 +632,74 @@ export function ComplaintDetailPage() {
                 <h3 className="text-sm font-bold uppercase tracking-wide text-civic-navy">
                   Authority Management
                 </h3>
+
+                {/* Complaint Validity Verification (Green Points Eligibility) */}
+                {!isOwner && (
+                  <div className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/40 p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase text-emerald-900">
+                        <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                        Validity &amp; Green Points
+                      </span>
+                      <ValidityBadge status={complaint.validity_status} />
+                    </div>
+
+                    {complaint.validity_notes && (
+                      <p className="text-[11px] text-slate-600">
+                        Verification note: {complaint.validity_notes}
+                      </p>
+                    )}
+
+                    <textarea
+                      rows={2}
+                      value={validityNote}
+                      onChange={(e) => setValidityNote(e.target.value)}
+                      placeholder="Verification note (required when marking invalid)..."
+                      className="w-full rounded border border-slate-300 bg-white p-2 text-xs"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      value={duplicateParentId}
+                      onChange={(e) => setDuplicateParentId(e.target.value)}
+                      placeholder="Optional parent Complaint ID if duplicate"
+                      className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <div className="grid gap-2">
+                      {complaint.validity_status !== "VERIFIED_GENUINE" &&
+                        complaint.reward_status !== "CREDITED" &&
+                        complaint.reward_status !== "REVERSED" &&
+                        !complaint.duplicate_of && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleValidityAction("VERIFY_GENUINE")}
+                            className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                          >
+                            Verify Genuine Complaint
+                          </button>
+                        )}
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleValidityAction("MARK_INVALID")}
+                          className="rounded-lg border border-rose-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                        >
+                          Mark Invalid
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleValidityAction("MARK_DUPLICATE")}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                        >
+                          Mark Duplicate
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 <form onSubmit={handleAssign} className="space-y-2">
                   <label className="block text-xs font-semibold text-slate-600">
